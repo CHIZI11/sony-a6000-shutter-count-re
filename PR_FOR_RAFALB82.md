@@ -17,9 +17,11 @@ actuation counter, and I would like to contribute the finding to the repository 
 - **Container:** `Backup.bin` (BK4), `nflasha2` → `/setting/Backup.bin`
 - **Verified relation to EXIF:** the captured file's Sony MakerNotes `ShutterCount` and
   `ShutterCount2` equal the value of `0x01850005 + 0x20` before the post-capture increment.
-  After a still capture the stored field advances by **+2**; `+0x24` (another `uint32` in the
-  same block) advances by **+1**. The reason for the +2 step is not yet proven (possibly two
-  curtain events per exposure).
+  `+0x20` counts **mechanical shutter-curtain events**: it advances by **+2 per frame with
+  EFCS Off** (both curtains mechanical) and by **+1 per frame with EFCS On** (electronic
+  front curtain + mechanical rear curtain). Both cases were verified on hardware.
+  `+0x24` (another `uint32` in the same block) advances by **+1 per frame** in the observed
+  tests; its exact internal meaning is still unconfirmed.
 - Earlier candidates `0x003c032d` / `0x003c0339` were also checked: in this experiment they
   only changed when an image was saved to the memory card and behaved as media/content
   counters, not as the shutter counter.
@@ -33,10 +35,13 @@ actuation counter, and I would like to contribute the finding to the repository 
    the resulting files:
 
    ```text
-   ExifTool: [Sony] ShutterCount = N, ShutterCount2 = N    # file from frame 1
-   Backup 0x01850005+0x20 before frame 1 = N
-   Backup 0x01850005+0x20 after frame 1  = N + 2
-   ExifTool: [Sony] ShutterCount = N + 2                    # file from frame 2
+   EFCS Off:
+     ExifTool: [Sony] ShutterCount = N, ShutterCount2 = N    # file from frame 1
+     Backup 0x01850005+0x20 before frame 1 = N
+     Backup 0x01850005+0x20 after frame 1  = N + 2
+     ExifTool: [Sony] ShutterCount = N + 2                    # file from frame 2
+   EFCS On:
+     Backup 0x01850005+0x20 after a single frame = N + 1
    ```
 
 4. **Reversible write test [HW]:** read the full 256-byte block through the updater shell,
@@ -51,8 +56,10 @@ actuation counter, and I would like to contribute the finding to the repository 
 ### Suggested docs changes
 
 - `docs/en/04-settings-store.md` (and the PL counterpart): add `0x01850005` to the Known IDs
-  table as the **shutter counter block** (256 B, `attr=0x0a`, `+0x20` `u32 LE`), with a note
-  that `+0x24` is a related counter and that `0x3c032d/0x3c0339` are not the shutter counter.
+  table as the **shutter-curtain counter block** (256 B, `attr=0x0a`, `+0x20` `u32 LE`;
+  +2 per frame with EFCS Off, +1 per frame with EFCS On), with a note that `+0x24` is a
+  related counter (+1 per frame in observed tests) and that `0x3c032d/0x3c0339` are not the
+  shutter counter.
 - `docs/en/10-open-questions.md`: close/update the open item about the exact shutter-counter
   ID with the `[HW]` result above.
 - Optionally update the report in `nicolvus/a6000-fw-decomp` (`e26-r66` mentions

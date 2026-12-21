@@ -1,5 +1,14 @@
 # Sony A6000 (ILCE-6000) — Shutter Count Storage on the CXD90014 Platform
 
+**English** | [Русский](README.ru.md)
+
+> **TL;DR:** On ILCE-6000 firmware 3.21 the shutter counter is stored in `Backup.bin`,
+> property `0x01850005`, at offset `+0x20` (`uint32`, little-endian). It counts
+> **mechanical shutter-curtain events**: **+2 per frame with EFCS Off** and **+1 per frame
+> with EFCS On**. The value before a capture is written to the file's Sony EXIF
+> `ShutterCount` / `ShutterCount2`. A reversible hardware write test confirmed that the
+> field is writable and persists across a power cycle.
+
 Research notes on where the Sony A6000 stores its shutter actuation counter, how the
 value reaches the EXIF metadata of captured files, and how to read or restore it safely
 through the camera's own `Backup` interface.
@@ -24,21 +33,28 @@ counter is stored in the camera settings store **`Backup.bin`** (BK4 format, par
 | Property attribute | `0x000a` (write-protection bit `0x0001` is **not** set) |
 | Counter offset inside property | **`+0x20`** |
 | Data type | **`uint32`, little-endian** |
+| Counter semantics | **Mechanical shutter-curtain events**: +2 per frame with EFCS Off, +1 per frame with EFCS On |
 | Container | `Backup.bin` (BK4), `nflasha2` → `/setting/Backup.bin` |
 | Persistence | RAM copy updated by `Backup_write`; written to flash by `Backup_sync_all` |
 
 In the same 256-byte block, `+0x24` is another `uint32` that advances by **+1** per still
-capture. Its exact meaning has not been proven; `+0x20` is the field that matches the
-shutter count reported in file metadata.
+capture in the observed tests. Its exact internal meaning has not been proven; `+0x20` is
+the field that matches the count reported in file metadata.
 
 ### Relation to EXIF
 
 The value recorded in a captured file's Sony MakerNotes tags **`ShutterCount`** and
 `ShutterCount2` is the value of `0x01850005 + 0x20` **at the moment of capture, before the
-post-capture increment**. Immediately after a still is taken, the field in `Backup` advances
-by **+2**.
+post-capture increment**. The increment after a frame depends on the electronic front
+curtain shutter setting:
 
-Observed pattern (values anonymized; `N` is the value before the first frame):
+| Setting | Mechanical curtains per frame | `+0x20` after a frame |
+|---|---|---:|
+| **EFCS Off** (`Front Curtain Shutter = Off`) | front + rear (both mechanical) | **+2** |
+| **EFCS On** (`Front Curtain Shutter = On`) | rear only (front is electronic) | **+1** |
+
+Both cases were verified on real hardware. Observed pattern with EFCS Off (values
+anonymized; `N` is the value before the first frame):
 
 | State | `0x01850005 + 0x20` | `+0x24` | EXIF `ShutterCount` of the resulting file |
 |---|---:|---:|---:|
@@ -48,10 +64,10 @@ Observed pattern (values anonymized; `N` is the value before the first frame):
 | Frame 2 (RAW) | — | — | `N + 2` |
 | After frame 2 | `N + 4` | `M + 2` | — |
 
-Why the field advances by two per frame is not proven. A plausible explanation is that it
-counts two shutter/curtain events per exposure, but that remains a hypothesis. The
-EXIF-visible value itself advances by two between consecutive frames, as observed with
-ExifTool on both JPEG and ARW files from the tested body.
+With EFCS On the same experiment moves `+0x20` by **+1** per frame instead of +2. This
+shows that `+0x20` is not a simple frame counter: it counts mechanical curtain events.
+Note that tools which interpret the EXIF `ShutterCount` tag as a number of exposures will
+see larger steps when EFCS is Off; keep the EFCS setting in mind when comparing counts.
 
 ### Reversible hardware write test
 
@@ -63,8 +79,9 @@ A controlled test was performed on the real camera:
    and synchronized to flash.
 4. After a power cycle, the value **100000** persisted on flash and was read back from the
    camera.
-5. One test RAW frame was captured. ExifTool (and an online shutter-count checker) reported
-   **`ShutterCount = 100000`** for that file; the field then advanced to `100002`.
+5. One test RAW frame was captured (EFCS Off). ExifTool (and an online shutter-count
+   checker) reported **`ShutterCount = 100000`** for that file; the field then advanced to
+   `100002` (+2 with EFCS Off; with EFCS On it would advance by +1).
 6. The original value was written back, synchronized, power-cycled, and verified. The
    restore also persisted.
 
@@ -111,10 +128,11 @@ synchronization operation on firmware 3.21.
    `0x003c0339`. In this experiment those two properties did **not** follow shutter
    actuations as such: they changed only when an image was saved to the memory card and
    behaved as media/content counters. They are not the shutter counter.
-5. **Finding the real counter.** Property `0x01850005` changed on every capture. Its `+0x20`
-   field moved by +2 per frame, while its `+0x24` field moved by +1. The values at rest
-   matched, in order, the Sony `ShutterCount` and `ShutterCount2` tags read by ExifTool from
-   the resulting JPEG and ARW files.
+5. **Finding the real counter.** Property `0x01850005` changed on every capture. With
+   EFCS Off its `+0x20` field moved by +2 per frame while `+0x24` moved by +1; a follow-up
+   test with EFCS On showed `+0x20` moving by **+1** per frame. The values at rest matched,
+   in order, the Sony `ShutterCount` and `ShutterCount2` tags read by ExifTool from the
+   resulting JPEG and ARW files.
 6. **Independent EXIF confirmation.** ExifTool was used on the copied files:
 
    ```bash
@@ -176,7 +194,7 @@ has a verified recovery path. The minimum safety requirements are:
 - Power-cycle the camera, read the property again, and confirm the value survived.
 - Capture one test RAW frame and check ExifTool's `ShutterCount`. If the edited value `X`
   was stored, the next frame will report `X` and the stored field will afterward advance to
-  `X + 2`.
+  `X + 2` (EFCS Off) or `X + 1` (EFCS On).
 - To roll back, restore the saved original block/value with the same sequence and verify
   after a power cycle.
 
@@ -204,10 +222,9 @@ any other camera and compare snapshots before and after one known capture.
 
 ## 6. Unverified points and limitations
 
-- Why `+0x20` advances by **2** per frame is not proven (possibly two curtain events per
-  exposure).
-- The exact meaning of `+0x24` (advances by 1 per frame) is not confirmed.
-- Only single-frame still captures were tested; bursts, movie recording, bracketing and
+- The exact internal meaning of `+0x24` (advances by +1 per frame in the observed tests)
+  is not confirmed.
+- EFCS On and Off were both tested for `+0x20`; bursts, movie recording, bracketing and
   electronic-shutter variants were not characterized.
 - `usbsync.sh` is documented in the 3.35 community firmware; on 3.21 the same persistence
   was achieved with the updater shell's Backup sync operation. Do not assume

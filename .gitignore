@@ -1,0 +1,30 @@
+# Personal captures and firmware / NAND dumps
+*.bin
+*.BIN
+*.dat
+*.DAT
+*.img
+*.IMG
+*.ARW
+*.arw
+*.JPG
+*.jpg
+*.jpeg
+*.JPEG
+*.RAW
+*.raw
+*.bak
+*.log
+
+# Backups and local camera data
+backups/
+dump/
+dumps/
+
+# Python / tooling
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.pytest_cache/
